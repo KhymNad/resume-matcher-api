@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql.EntityFrameworkCore.PostgreSQL;
 using Npgsql;
 using Pgvector;
+using Microsoft.AspNetCore.HttpOverrides;
 
 // Load .env file if it exists (skip in testing environment)
 try { DotNetEnv.Env.Load(); } catch { /* .env file may not exist in test environment */ }
@@ -20,6 +21,12 @@ Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
 // Register Services
 builder.Services.AddControllers();
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+});
 builder.Services.AddHttpClient<HuggingFaceNlpService>();
 builder.Services.AddSingleton<IFileTextExtractor, FileTextExtractor>();
 builder.Services.AddHttpClient<AdzunaJobService>();
@@ -41,7 +48,7 @@ builder.Services.AddCors(options =>
         policy.WithOrigins(
             "http://localhost:3000",     // React dev server (Vite uses 5173)
             "http://localhost:5173",     // Vite
-            "https://resume-matcher-client.vercel.app" // Vercel 
+            "https://resume-matcher-client.vercel.app" // Vercel production
         )
                 .AllowAnyHeader()
                 .AllowAnyMethod();
@@ -58,6 +65,10 @@ NpgsqlConnection.GlobalTypeMapper.UseVector();
 var app = builder.Build();
 
 // Configure Middleware
+app.UseForwardedHeaders();
+
+app.UseCors("AllowFrontend");
+
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
@@ -65,8 +76,6 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
-
-app.UseCors("AllowFrontend");
 
 app.UseAuthorization();
 
