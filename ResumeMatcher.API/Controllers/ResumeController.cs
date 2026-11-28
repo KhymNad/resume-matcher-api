@@ -17,17 +17,19 @@ namespace ResumeMatcherAPI.Controllers
         private readonly IFileTextExtractor _extractor;       // Service to extract text from resume files
         private readonly AdzunaJobService _adzunaJobService; // Service to get job postings
         private readonly PythonResumeParserService _pythonParser; // Service to parse uploaded resume
+        private readonly ILogger<ResumeController> _logger;
 
         //private readonly SkillService _skillService; // Service to get Skills from Supabase DB
         //private readonly string _dbConnectionString;
 
         // Constructor injects all required services
-        public ResumeController(HuggingFaceNlpService huggingFace, IFileTextExtractor extractor, AdzunaJobService adzunaJobService, SkillService skillService, IConfiguration configuration, PythonResumeParserService pythonParser)
+        public ResumeController(HuggingFaceNlpService huggingFace, IFileTextExtractor extractor, AdzunaJobService adzunaJobService, SkillService skillService, IConfiguration configuration, PythonResumeParserService pythonParser, ILogger<ResumeController> logger)
         {
             _huggingFace = huggingFace;
             _extractor = extractor;
             _adzunaJobService = adzunaJobService;
             _pythonParser = pythonParser;
+            _logger = logger;
             //_skillService = skillService;
             //_dbConnectionString = configuration.GetConnectionString("Supabase") ?? throw new InvalidOperationException("Supabase connection string is missing.");
 
@@ -71,31 +73,39 @@ namespace ResumeMatcherAPI.Controllers
         [HttpPost("upload-with-jobs")]
         public async Task<IActionResult> UploadResumeWithJobs([FromForm] IFormFile file, [FromQuery] string? countryCode = null)
         {
-            var uploadResult = await UploadResume(file) as OkObjectResult;
+            if (file == null || file.Length == 0)
+                return BadRequest("No file uploaded.");
 
-            if (uploadResult == null || uploadResult.Value == null)
-                return StatusCode(500, "Resume parsing failed.");
-
-            var parsedResult = JsonConvert.DeserializeObject<ResumeParsedResult>(JsonConvert.SerializeObject(uploadResult.Value));
-            var groupedEntities = parsedResult?.GroupedEntities;
-
-            if (parsedResult == null || groupedEntities == null)
-                return BadRequest("Unable to extract structured data from resume.");
-
-            var skills = groupedEntities.TryGetValue("Skills", out var skillsList) ? skillsList : new List<string>();
-            var locations = groupedEntities.TryGetValue("Locations", out var locationList) ? locationList : new List<string>();
-
-            var displayLocation = locations.LastOrDefault() ?? "Canada";
-
-            // Pass the countryCode (can be null) to the service
-            var jobResults = await _adzunaJobService.SearchJobsAsync(skills, locations, countryCode);
-
-            return Ok(new
+            try
             {
-                parsedResult.FileName,
-                groupedEntities,
-                jobResults
-            });
+                var uploadResult = await UploadResume(file) as OkObjectResult;
+
+                if (uploadResult == null || uploadResult.Value == null)
+                    return StatusCode(500, "Resume parsing failed.");
+
+                var parsedResult = JsonConvert.DeserializeObject<ResumeParsedResult>(JsonConvert.SerializeObject(uploadResult.Value));
+                var groupedEntities = parsedResult?.GroupedEntities;
+
+                if (parsedResult == null || groupedEntities == null)
+                    return BadRequest("Unable to extract structured data from resume.");
+
+                var skills = groupedEntities.TryGetValue("Skills", out var skillsList) ? skillsList : new List<string>();
+                var locations = groupedEntities.TryGetValue("Locations", out var locationList) ? locationList : new List<string>();
+
+                var jobResults = await _adzunaJobService.SearchJobsAsync(skills, locations, countryCode);
+
+                return Ok(new
+                {
+                    parsedResult.FileName,
+                    groupedEntities,
+                    jobResults
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Resume matching request failed for country {CountryCode}", countryCode);
+                return Problem(title: "Resume matching failed", detail: "Please try again in a moment.", statusCode: 500);
+            }
         }
 
         /// <summary>
